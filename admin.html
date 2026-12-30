@@ -85,8 +85,9 @@
 <!-- ══ LOGIN ══════════════════════════════════════════════════════════ -->
 <div id="loginBox">
   <h2>🔒 Connexion Admin</h2>
-  <input type="password" id="passInput" placeholder="Mot de passe" onkeydown="if(event.key==='Enter') login()">
-  <div id="loginErr">Mot de passe incorrect</div>
+  <input type="email" id="emailInput" placeholder="Email admin" autocomplete="username" onkeydown="if(event.key==='Enter') login()">
+  <input type="password" id="passInput" placeholder="Mot de passe" autocomplete="current-password" onkeydown="if(event.key==='Enter') login()">
+  <div id="loginErr">Email ou mot de passe incorrect</div>
   <button class="btn btn-cyan" style="width:100%" onclick="login()">Entrer</button>
 </div>
 
@@ -139,22 +140,26 @@
 const SUPABASE_URL = 'https://pfwevhwymygbnxfxrrgh.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_6_qGYW70gXNnG8MCVplc3g_xJ1RTcRG';
 
-const PASS_HASH = '54168c6113b2de057116e0a2772084a7db9349655e815e8d13990dbc3c9578d9';
+// Jeton de session admin (rempli au login via Supabase Auth)
+let ACCESS_TOKEN = null;
 
-// ══ LOGIN ════════════════════════════════════════════════════════════════
-async function sha256(str) {
-  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(str));
-  return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2,'0')).join('');
-}
-
+// ══ LOGIN (Supabase Auth — vérifié côté serveur) ═══════════════════════════
 async function login() {
-  const val = document.getElementById('passInput').value;
-  const hash = await sha256(val);
-  if (hash === PASS_HASH) {
+  const email = document.getElementById('emailInput').value.trim();
+  const pass  = document.getElementById('passInput').value;
+  try {
+    const r = await fetch(SUPABASE_URL + '/auth/v1/token?grant_type=password', {
+      method: 'POST',
+      headers: { 'apikey': SUPABASE_KEY, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, password: pass })
+    });
+    const data = await r.json();
+    if (!r.ok || !data.access_token) throw new Error('bad credentials');
+    ACCESS_TOKEN = data.access_token;
     document.getElementById('loginBox').style.display = 'none';
     document.getElementById('adminPanel').style.display = 'block';
     loadAll();
-  } else {
+  } catch (e) {
     document.getElementById('loginErr').style.display = 'block';
     document.getElementById('passInput').value = '';
   }
@@ -168,10 +173,20 @@ function switchTab(tab) {
 }
 
 // ══ API HELPERS ═══════════════════════════════════════════════════════════
-const headers = { 'apikey': SUPABASE_KEY, 'Authorization': 'Bearer ' + SUPABASE_KEY, 'Content-Type': 'application/json' };
+function authHeaders() {
+  return {
+    'apikey': SUPABASE_KEY,
+    'Authorization': 'Bearer ' + (ACCESS_TOKEN || SUPABASE_KEY),
+    'Content-Type': 'application/json'
+  };
+}
 
 async function apiFetch(path, options = {}) {
-  const r = await fetch(SUPABASE_URL + path, { headers, ...options });
+  const r = await fetch(SUPABASE_URL + path, { headers: authHeaders(), ...options });
+  if (r.status === 401 || r.status === 403) {
+    toast('⏳ Session expirée — recharge la page et reconnecte-toi', 'err');
+    throw new Error('unauthorized');
+  }
   if (!r.ok) throw new Error(await r.text());
   return r.headers.get('content-type')?.includes('json') ? r.json() : null;
 }
